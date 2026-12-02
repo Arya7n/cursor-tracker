@@ -18,7 +18,7 @@ Status: **AVAILABLE**
 
 Source: `DashboardService/GetPlanInfo`
 
-Fields: `planName`, `price`, `includedAmountCents`, `billingCycleEnd`
+Fields: `planName`, `price`, `includedAmountCents`, `billingCycleEnd`, `includedUsagePeriod` (e.g. weekly for Premium)
 
 ---
 
@@ -93,5 +93,7 @@ Status: **NOT AVAILABLE** (not wired yet)
 ## Auth mechanism (security)
 
 - Reads IDE access token **ephemerally** from local SQLite (read-only)
+- Cursor 3.27+ may store `cursorAuth/accessToken` as `cursor-safe-storage:v1:` (Electron safeStorage). On Windows the agent decrypts via `Local State` OSCrypt key (DPAPI + AES-256-GCM) in-memory only.
+- Falls back to `usage-summary` when Connect RPC meters are empty, and refreshes near-expiry JWTs via `oauth/token`
 - Token is **never** written to scan/report JSON
 - Only usage aggregates are retained

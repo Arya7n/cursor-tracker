@@ -24,8 +24,8 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 ));
 
 // src/main.ts
-var import_node_fs5 = require("node:fs");
-var import_node_path5 = require("node:path");
+var import_node_fs7 = require("node:fs");
+var import_node_path7 = require("node:path");
 
 // node_modules/commander/lib/error.js
 var CommanderError = class extends Error {
@@ -3396,7 +3396,7 @@ function useColor() {
 var program = new Command();
 
 // src/collectors/scan.ts
-var import_node_os3 = require("node:os");
+var import_node_os4 = require("node:os");
 
 // src/cursor/cursor-detector.ts
 var import_node_child_process2 = require("node:child_process");
@@ -3567,21 +3567,136 @@ async function runAgentCli(scriptPath, args, opts) {
   return `${stdout}${stderr}`.trim();
 }
 
+// src/cursor/auth-token.ts
+var import_node_fs5 = require("node:fs");
+var import_node_os3 = require("node:os");
+var import_node_path5 = require("node:path");
+
 // src/cursor/local-session.ts
 var import_node_os2 = require("node:os");
+var import_node_fs4 = require("node:fs");
+var import_node_path4 = require("node:path");
+var import_node_sqlite = require("node:sqlite");
+
+// src/cursor/safe-storage.ts
+var import_node_child_process3 = require("node:child_process");
+var import_node_crypto = require("node:crypto");
 var import_node_fs3 = require("node:fs");
 var import_node_path3 = require("node:path");
-var import_node_sqlite = require("node:sqlite");
+var CURSOR_SAFE_STORAGE_PREFIX = "cursor-safe-storage:v1:";
+var WIN_VERSION = "v10";
+var WIN_NONCE_LEN = 12;
+var WIN_TAG_LEN = 16;
+var WIN_KEY_LEN = 32;
+var DPAPI_PREFIX = "DPAPI";
+var cachedOsCryptKey;
+function isSealedCursorToken(value) {
+  return Boolean(value && value.startsWith(CURSOR_SAFE_STORAGE_PREFIX));
+}
+function decodeCursorAuthValue(value, stateDbPath2) {
+  if (!value) return null;
+  if (!isSealedCursorToken(value)) return value;
+  if (process.platform !== "win32") {
+    return null;
+  }
+  if (!stateDbPath2) return null;
+  const localStatePath = findLocalStatePath(stateDbPath2);
+  if (!localStatePath) return null;
+  try {
+    const key = loadWindowsOsCryptKey(localStatePath);
+    const b64 = value.slice(CURSOR_SAFE_STORAGE_PREFIX.length);
+    const blob = Buffer.from(b64, "base64");
+    if (blob.length < WIN_VERSION.length + WIN_NONCE_LEN + WIN_TAG_LEN) {
+      return null;
+    }
+    if (blob.subarray(0, WIN_VERSION.length).toString("latin1") !== WIN_VERSION) {
+      return tryLegacyDpapiString(blob);
+    }
+    return windowsAesGcmDecrypt(blob, key);
+  } catch {
+    return null;
+  }
+}
+function findLocalStatePath(stateDbPath2) {
+  let dir = (0, import_node_path3.dirname)(stateDbPath2);
+  for (let i = 0; i < 5; i++) {
+    const candidate = (0, import_node_path3.join)(dir, "Local State");
+    if ((0, import_node_fs3.existsSync)(candidate)) return candidate;
+    const parent = (0, import_node_path3.dirname)(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  if (process.env.APPDATA) {
+    const fallback = (0, import_node_path3.join)(process.env.APPDATA, "Cursor", "Local State");
+    if ((0, import_node_fs3.existsSync)(fallback)) return fallback;
+  }
+  return null;
+}
+function loadWindowsOsCryptKey(localStatePath) {
+  if (cachedOsCryptKey) return cachedOsCryptKey;
+  const parsed = JSON.parse((0, import_node_fs3.readFileSync)(localStatePath, "utf8"));
+  const encKeyB64 = parsed.os_crypt?.encrypted_key;
+  if (!encKeyB64 || typeof encKeyB64 !== "string") {
+    throw new Error("Local State missing os_crypt.encrypted_key");
+  }
+  const encKey = Buffer.from(encKeyB64, "base64");
+  if (encKey.subarray(0, DPAPI_PREFIX.length).toString("latin1") !== DPAPI_PREFIX) {
+    throw new Error("Unexpected OSCrypt key prefix");
+  }
+  const key = windowsUnprotectBuffer(encKey.subarray(DPAPI_PREFIX.length));
+  if (key.length !== WIN_KEY_LEN) {
+    throw new Error(`OSCrypt key length ${key.length}, expected ${WIN_KEY_LEN}`);
+  }
+  cachedOsCryptKey = key;
+  return key;
+}
+function windowsAesGcmDecrypt(blob, key32) {
+  const nonce = blob.subarray(WIN_VERSION.length, WIN_VERSION.length + WIN_NONCE_LEN);
+  const tag = blob.subarray(blob.length - WIN_TAG_LEN);
+  const ciphertext = blob.subarray(
+    WIN_VERSION.length + WIN_NONCE_LEN,
+    blob.length - WIN_TAG_LEN
+  );
+  const decipher = (0, import_node_crypto.createDecipheriv)("aes-256-gcm", key32, nonce);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString(
+    "utf8"
+  );
+}
+function tryLegacyDpapiString(blob) {
+  const plain = windowsUnprotectBuffer(blob);
+  return plain.length > 0 ? plain.toString("utf8") : null;
+}
+function windowsUnprotectBuffer(blob) {
+  const b64 = blob.toString("base64");
+  const script = [
+    "$ErrorActionPreference='Stop'",
+    "Add-Type -AssemblyName System.Security",
+    `$bytes=[Convert]::FromBase64String('${b64}')`,
+    "$dec=[System.Security.Cryptography.ProtectedData]::Unprotect($bytes,$null,[System.Security.Cryptography.DataProtectionScope]::CurrentUser)",
+    "[Convert]::ToBase64String($dec)"
+  ].join(";");
+  const r = (0, import_node_child_process3.spawnSync)(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-Command", script],
+    { encoding: "utf8", windowsHide: true }
+  );
+  if (r.status !== 0) return Buffer.alloc(0);
+  const out = (r.stdout || "").replace(/\r?\n/g, "").trim();
+  return out ? Buffer.from(out, "base64") : Buffer.alloc(0);
+}
+
+// src/cursor/local-session.ts
 function stateDbPath() {
   const candidates = [];
   if (process.platform === "win32" && process.env.APPDATA) {
     candidates.push(
-      (0, import_node_path3.join)(process.env.APPDATA, "Cursor", "User", "globalStorage", "state.vscdb")
+      (0, import_node_path4.join)(process.env.APPDATA, "Cursor", "User", "globalStorage", "state.vscdb")
     );
   }
   if (process.platform === "darwin") {
     candidates.push(
-      (0, import_node_path3.join)(
+      (0, import_node_path4.join)(
         (0, import_node_os2.homedir)(),
         "Library",
         "Application Support",
@@ -3594,10 +3709,10 @@ function stateDbPath() {
   }
   if (process.platform === "linux") {
     candidates.push(
-      (0, import_node_path3.join)((0, import_node_os2.homedir)(), ".config", "Cursor", "User", "globalStorage", "state.vscdb")
+      (0, import_node_path4.join)((0, import_node_os2.homedir)(), ".config", "Cursor", "User", "globalStorage", "state.vscdb")
     );
   }
-  return candidates.find((p) => (0, import_node_fs3.existsSync)(p)) ?? null;
+  return candidates.find((p) => (0, import_node_fs4.existsSync)(p)) ?? null;
 }
 function openDb() {
   const path2 = stateDbPath();
@@ -3621,6 +3736,13 @@ function readItem(db, key) {
     return null;
   }
 }
+function readDecodedAuthItem(db, key) {
+  const raw = readItem(db, key);
+  if (!raw) return null;
+  const decoded = decodeCursorAuthValue(raw, stateDbPath());
+  if (!decoded || isSealedCursorToken(decoded)) return null;
+  return decoded;
+}
 function readLocalIdentity() {
   const db = openDb();
   if (!db) {
@@ -3632,12 +3754,14 @@ function readLocalIdentity() {
     };
   }
   try {
-    const token = readItem(db, "cursorAuth/accessToken");
+    const rawToken = readItem(db, "cursorAuth/accessToken");
+    const token = readDecodedAuthItem(db, "cursorAuth/accessToken");
     return {
       email: readItem(db, "cursorAuth/cachedEmail"),
       membershipType: readItem(db, "cursorAuth/stripeMembershipType"),
       subscriptionStatus: readItem(db, "cursorAuth/stripeSubscriptionStatus"),
-      hasAccessToken: Boolean(token)
+      // Signed-in IDE even when we cannot decrypt yet (sealed storage).
+      hasAccessToken: Boolean(token || rawToken)
     };
   } finally {
     db.close();
@@ -3647,19 +3771,155 @@ function readAccessTokenEphemeral() {
   const db = openDb();
   if (!db) return null;
   try {
-    return readItem(db, "cursorAuth/accessToken");
+    return readDecodedAuthItem(db, "cursorAuth/accessToken");
+  } finally {
+    db.close();
+  }
+}
+function readRefreshTokenEphemeral() {
+  const db = openDb();
+  if (!db) return null;
+  try {
+    return readDecodedAuthItem(db, "cursorAuth/refreshToken");
   } finally {
     db.close();
   }
 }
 
+// src/cursor/auth-token.ts
+var CURSOR_OAUTH_CLIENT_ID = "KbZUR41cY7W6zRSdpSUJ7I7mLYBKOCmB";
+var OAUTH_TOKEN_URL = "https://api2.cursor.sh/oauth/token";
+async function resolveAccessToken() {
+  const ide = readAccessTokenEphemeral();
+  if (ide) {
+    if (!isJwtExpired(ide, 60)) {
+      return { token: ide, source: "ide-session", reason: "Cursor IDE access token" };
+    }
+    const refreshed = await refreshAccessToken(readRefreshTokenEphemeral());
+    if (refreshed) {
+      return {
+        token: refreshed,
+        source: "ide-refresh",
+        reason: "Refreshed expired IDE access token"
+      };
+    }
+  }
+  const cli = readCliAccessToken();
+  if (cli) {
+    if (!isJwtExpired(cli, 60)) {
+      return { token: cli, source: "cursor-agent", reason: "cursor-agent auth store" };
+    }
+  }
+  if (ide && isSealedLooking(ide)) {
+    return {
+      token: null,
+      source: null,
+      reason: "Cursor IDE token is encrypted at rest (cursor-safe-storage) and could not be decrypted on this platform"
+    };
+  }
+  return {
+    token: null,
+    source: null,
+    reason: "No usable Cursor access token. Sign in to Cursor Desktop (or run `agent login`), then retry."
+  };
+}
+function isSealedLooking(token) {
+  return token.startsWith("cursor-safe-storage:");
+}
+function isJwtExpired(token, skewSeconds = 0) {
+  const payload = decodeJwtPayload(token);
+  if (!payload || typeof payload.exp !== "number") {
+    return false;
+  }
+  return Date.now() / 1e3 >= payload.exp - skewSeconds;
+}
+function decodeJwtPayload(token) {
+  const parts = token.split(".");
+  if (parts.length < 2) return null;
+  try {
+    const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const pad = b64 + "=".repeat((4 - b64.length % 4) % 4);
+    return JSON.parse(Buffer.from(pad, "base64").toString("utf8"));
+  } catch {
+    return null;
+  }
+}
+async function refreshAccessToken(refreshToken) {
+  if (!refreshToken || refreshToken.startsWith("cursor-safe-storage:")) {
+    return null;
+  }
+  try {
+    const res = await fetch(OAUTH_TOKEN_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        grant_type: "refresh_token",
+        client_id: CURSOR_OAUTH_CLIENT_ID,
+        refresh_token: refreshToken
+      })
+    });
+    const body = await res.json();
+    if (!res.ok || body.shouldLogout || !body.access_token) return null;
+    return body.access_token;
+  } catch {
+    return null;
+  }
+}
+function readCliAccessToken() {
+  const candidates = [];
+  if (process.env.APPDATA) {
+    candidates.push((0, import_node_path5.join)(process.env.APPDATA, "Cursor", "auth.json"));
+  }
+  candidates.push((0, import_node_path5.join)((0, import_node_os3.homedir)(), ".cursor", "auth.json"));
+  candidates.push((0, import_node_path5.join)((0, import_node_os3.homedir)(), ".config", "cursor", "auth.json"));
+  for (const path2 of candidates) {
+    if (!(0, import_node_fs5.existsSync)(path2)) continue;
+    try {
+      const raw = JSON.parse((0, import_node_fs5.readFileSync)(path2, "utf8"));
+      const token = pickString(raw.accessToken) || pickString(raw.access_token) || pickString(raw.token);
+      if (token && !token.startsWith("cursor-safe-storage:")) return token;
+    } catch {
+    }
+  }
+  return null;
+}
+function pickString(v) {
+  return typeof v === "string" && v.trim() ? v.trim() : null;
+}
+
 // src/cursor/dashboard-usage.ts
 var DASHBOARD_BASE = "https://api2.cursor.sh/aiserver.v1.DashboardService";
+var USAGE_SUMMARY_URL = "https://cursor.com/api/usage-summary";
+function asNumber(v) {
+  if (typeof v === "number" && Number.isFinite(v)) return v;
+  if (typeof v === "string" && v.trim() !== "") {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
 function centsToUsd(cents) {
-  if (typeof cents !== "number" || Number.isNaN(cents)) return null;
-  return Math.round(cents) / 100;
+  const n = asNumber(cents);
+  if (n == null) return null;
+  return Math.round(n) / 100;
+}
+function ratioPercent(used, limit) {
+  if (used == null || limit == null || limit <= 0) return null;
+  return Math.round(used / limit * 1e3) / 10;
+}
+function asBool(v) {
+  return typeof v === "boolean" ? v : null;
+}
+function realUsdCap(usd) {
+  if (usd == null || !Number.isFinite(usd) || usd <= 0) return null;
+  if (usd >= 1e6) return null;
+  return usd;
 }
 function msToIso(ms) {
+  if (typeof ms === "string" && /^\d{4}-\d{2}-\d{2}/.test(ms)) {
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime()) ? null : d.toISOString();
+  }
   const n = typeof ms === "string" ? Number(ms) : typeof ms === "number" ? ms : NaN;
   if (!Number.isFinite(n)) return null;
   return new Date(n).toISOString();
@@ -3683,89 +3943,269 @@ async function postDashboard(path2, token) {
   }
   return { ok: res.ok, status: res.status, body };
 }
+function jwtSub(token) {
+  try {
+    const part = token.split(".")[1];
+    if (!part) return null;
+    const b64 = part.replace(/-/g, "+").replace(/_/g, "/");
+    const pad = b64 + "=".repeat((4 - b64.length % 4) % 4);
+    const payload = JSON.parse(Buffer.from(pad, "base64").toString("utf8"));
+    return typeof payload.sub === "string" ? payload.sub : null;
+  } catch {
+    return null;
+  }
+}
+function sessionCookieFor(token) {
+  const sub = jwtSub(token);
+  if (!sub) return null;
+  return `WorkosCursorSessionToken=${encodeURIComponent(`${sub}::${token}`)}`;
+}
+async function fetchUsageSummary(token) {
+  const cookie = sessionCookieFor(token);
+  const headers = {
+    Accept: "application/json",
+    Origin: "https://cursor.com"
+  };
+  if (cookie) headers.Cookie = cookie;
+  else headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(USAGE_SUMMARY_URL, {
+    method: "GET",
+    headers
+  });
+  const text = await res.text();
+  let body = text;
+  try {
+    body = text ? JSON.parse(text) : null;
+  } catch {
+    body = { error: "non-json", preview: text.slice(0, 200) };
+  }
+  return { ok: res.ok, status: res.status, body };
+}
+function snapshotFromConnect(usage, planInfo, hardLimit, hardOk) {
+  const planUsage = usage.planUsage || {};
+  const spendLimit = usage.spendLimitUsage || {};
+  const includedUsed = centsToUsd(planUsage.includedSpend);
+  const bonusUsedUsd = centsToUsd(planUsage.bonusSpend);
+  const usedUsd = centsToUsd(planUsage.totalSpend);
+  const limit = centsToUsd(planUsage.limit) ?? centsToUsd(planInfo?.includedAmountCents) ?? null;
+  const remaining = centsToUsd(planUsage.remaining) ?? (includedUsed != null && limit != null ? Math.max(0, Math.round((limit - includedUsed) * 100) / 100) : null);
+  const onDemandUsedUsd = centsToUsd(spendLimit.individualUsed);
+  const hardLimitUsd = realUsdCap(asNumber(hardLimit.hardLimit));
+  const onDemandLimitUsd = realUsdCap(
+    centsToUsd(spendLimit.individualLimit) ?? hardLimitUsd
+  );
+  const onDemandRemainingUsd = centsToUsd(spendLimit.individualRemaining) ?? (onDemandUsedUsd != null && onDemandLimitUsd != null ? Math.max(0, Math.round((onDemandLimitUsd - onDemandUsedUsd) * 100) / 100) : null);
+  const blocked = hardOk ? asBool(hardLimit.noUsageBasedAllowed) : null;
+  const onDemandEnabled = blocked != null ? blocked !== true : asBool(spendLimit.enabled) ?? asBool(spendLimit.isEnabled) ?? asBool(spendLimit.onDemandEnabled) ?? (onDemandLimitUsd != null && onDemandLimitUsd > 0 ? true : null);
+  return {
+    billingCycleStart: msToIso(usage.billingCycleStart),
+    billingCycleEnd: msToIso(usage.billingCycleEnd),
+    planName: typeof planInfo?.planName === "string" ? planInfo.planName : null,
+    planPrice: typeof planInfo?.price === "string" ? planInfo.price : null,
+    includedUsagePeriod: typeof planInfo?.includedUsagePeriod === "string" ? planInfo.includedUsagePeriod : null,
+    includedAmountCents: asNumber(planInfo?.includedAmountCents) ?? asNumber(planUsage.limit) ?? null,
+    usedUsd,
+    includedUsedUsd: includedUsed,
+    bonusUsedUsd,
+    limitUsd: limit,
+    remainingUsd: remaining,
+    totalPercentUsed: asNumber(planUsage.totalPercentUsed),
+    autoPercentUsed: asNumber(planUsage.autoPercentUsed),
+    apiPercentUsed: asNumber(planUsage.apiPercentUsed),
+    displayMessage: typeof usage.displayMessage === "string" ? usage.displayMessage : null,
+    autoDisplayMessage: typeof usage.autoModelSelectedDisplayMessage === "string" ? usage.autoModelSelectedDisplayMessage : null,
+    apiDisplayMessage: typeof usage.namedModelSelectedDisplayMessage === "string" ? usage.namedModelSelectedDisplayMessage : null,
+    onDemand: {
+      enabled: onDemandEnabled,
+      individualLimitUsd: onDemandLimitUsd,
+      individualUsedUsd: onDemandUsedUsd,
+      individualRemainingUsd: onDemandRemainingUsd,
+      percentUsed: ratioPercent(onDemandUsedUsd, onDemandLimitUsd),
+      limitType: typeof spendLimit.limitType === "string" ? spendLimit.limitType : null
+    },
+    rawSafe: {
+      billingCycleStart: usage.billingCycleStart,
+      billingCycleEnd: usage.billingCycleEnd,
+      planUsage: {
+        totalSpend: planUsage.totalSpend,
+        includedSpend: planUsage.includedSpend,
+        bonusSpend: planUsage.bonusSpend,
+        limit: planUsage.limit,
+        remaining: planUsage.remaining,
+        autoPercentUsed: planUsage.autoPercentUsed,
+        apiPercentUsed: planUsage.apiPercentUsed,
+        totalPercentUsed: planUsage.totalPercentUsed
+      },
+      spendLimitUsage: {
+        limitType: spendLimit.limitType,
+        enabled: spendLimit.enabled ?? spendLimit.isEnabled ?? spendLimit.onDemandEnabled ?? null,
+        individualLimit: spendLimit.individualLimit,
+        individualUsed: spendLimit.individualUsed,
+        individualRemaining: spendLimit.individualRemaining
+      },
+      hardLimit: {
+        hardLimit: hardLimit.hardLimit ?? null,
+        noUsageBasedAllowed: hardLimit.noUsageBasedAllowed ?? null
+      },
+      displayMessage: usage.displayMessage,
+      planInfo: planInfo ? {
+        planName: planInfo.planName,
+        price: planInfo.price,
+        includedAmountCents: planInfo.includedAmountCents,
+        billingCycleEnd: planInfo.billingCycleEnd
+      } : null
+    }
+  };
+}
+function snapshotFromUsageSummary(body) {
+  const individual = body.individualUsage || {};
+  const plan = individual.plan || individual.overall || {};
+  const onDemand = individual.onDemand || body.onDemand || {};
+  const usedCents = asNumber(plan.used) ?? asNumber(body.planUsedCents);
+  const limitCents = asNumber(plan.limit) ?? asNumber(body.planLimitCents);
+  if (usedCents == null && limitCents == null && asNumber(plan.totalPercentUsed) == null) {
+    return null;
+  }
+  const usedUsd = usedCents != null ? usedCents / 100 : null;
+  const limitUsd = limitCents != null ? limitCents / 100 : null;
+  const remainingUsd = usedUsd != null && limitUsd != null ? Math.max(0, Math.round((limitUsd - usedUsd) * 100) / 100) : null;
+  const onDemandUsedUsd = asNumber(onDemand.used) != null ? asNumber(onDemand.used) / 100 : null;
+  const onDemandLimitUsd = realUsdCap(
+    asNumber(onDemand.limit) != null ? asNumber(onDemand.limit) / 100 : null
+  );
+  return {
+    billingCycleStart: msToIso(body.billingCycleStart),
+    billingCycleEnd: msToIso(body.billingCycleEnd),
+    planName: typeof body.membershipType === "string" ? body.membershipType.charAt(0).toUpperCase() + body.membershipType.slice(1) : null,
+    planPrice: null,
+    includedUsagePeriod: null,
+    includedAmountCents: limitCents,
+    usedUsd,
+    includedUsedUsd: usedUsd,
+    bonusUsedUsd: null,
+    limitUsd,
+    remainingUsd,
+    totalPercentUsed: asNumber(plan.totalPercentUsed) ?? asNumber(body.serverPercentUsed),
+    autoPercentUsed: asNumber(plan.autoPercentUsed),
+    apiPercentUsed: asNumber(plan.apiPercentUsed),
+    displayMessage: null,
+    autoDisplayMessage: null,
+    apiDisplayMessage: null,
+    onDemand: {
+      enabled: asBool(onDemand.enabled),
+      individualLimitUsd: onDemandLimitUsd,
+      individualUsedUsd: onDemandUsedUsd,
+      individualRemainingUsd: onDemandUsedUsd != null && onDemandLimitUsd != null ? Math.max(
+        0,
+        Math.round((onDemandLimitUsd - onDemandUsedUsd) * 100) / 100
+      ) : null,
+      percentUsed: ratioPercent(onDemandUsedUsd, onDemandLimitUsd),
+      limitType: null
+    },
+    rawSafe: {
+      source: "usage-summary",
+      membershipType: body.membershipType ?? null,
+      billingCycleStart: body.billingCycleStart,
+      billingCycleEnd: body.billingCycleEnd,
+      plan: {
+        used: plan.used,
+        limit: plan.limit,
+        autoPercentUsed: plan.autoPercentUsed,
+        apiPercentUsed: plan.apiPercentUsed,
+        totalPercentUsed: plan.totalPercentUsed
+      },
+      onDemand: {
+        enabled: onDemand.enabled ?? null,
+        used: onDemand.used ?? null,
+        limit: onDemand.limit ?? null
+      }
+    }
+  };
+}
 async function fetchPlanUsageSnapshot() {
-  const token = readAccessTokenEphemeral();
-  if (!token) {
+  const auth = await resolveAccessToken();
+  if (!auth.token) {
     return {
       available: false,
-      reason: "No Cursor IDE access token found. Sign in to Cursor Desktop, then re-run scan.",
+      reason: auth.reason,
       snapshot: null
     };
   }
   try {
-    const [usageRes, planRes] = await Promise.all([
-      postDashboard("GetCurrentPeriodUsage", token),
-      postDashboard("GetPlanInfo", token)
+    const [usageRes, planRes, hardRes, summaryRes] = await Promise.all([
+      postDashboard("GetCurrentPeriodUsage", auth.token),
+      postDashboard("GetPlanInfo", auth.token),
+      postDashboard("GetHardLimit", auth.token),
+      fetchUsageSummary(auth.token)
     ]);
-    if (!usageRes.ok || !usageRes.body || typeof usageRes.body !== "object") {
+    if (usageRes.ok && usageRes.body && typeof usageRes.body === "object") {
+      const usage = usageRes.body;
+      const hardOk = hardRes.ok && hardRes.body && typeof hardRes.body === "object";
+      const hardLimit = hardOk ? hardRes.body : {};
+      const planInfo = planRes.ok && planRes.body && typeof planRes.body === "object" ? planRes.body.planInfo : void 0;
+      let snapshot = snapshotFromConnect(usage, planInfo, hardLimit, hardOk);
+      const connectHasPercents = snapshot.totalPercentUsed != null || snapshot.autoPercentUsed != null || snapshot.apiPercentUsed != null;
+      if (summaryRes.ok && summaryRes.body && typeof summaryRes.body === "object") {
+        const summary = snapshotFromUsageSummary(
+          summaryRes.body
+        );
+        if (summary) {
+          snapshot = {
+            ...snapshot,
+            usedUsd: connectHasPercents ? snapshot.usedUsd : snapshot.usedUsd ?? summary.usedUsd,
+            includedUsedUsd: connectHasPercents ? snapshot.includedUsedUsd : snapshot.includedUsedUsd ?? summary.includedUsedUsd,
+            bonusUsedUsd: snapshot.bonusUsedUsd ?? summary.bonusUsedUsd,
+            limitUsd: snapshot.limitUsd ?? summary.limitUsd,
+            remainingUsd: connectHasPercents ? snapshot.remainingUsd : snapshot.remainingUsd ?? summary.remainingUsd,
+            includedAmountCents: snapshot.includedAmountCents ?? summary.includedAmountCents,
+            planName: snapshot.planName ?? summary.planName,
+            onDemand: {
+              enabled: snapshot.onDemand.enabled ?? summary.onDemand.enabled,
+              individualLimitUsd: snapshot.onDemand.individualLimitUsd ?? summary.onDemand.individualLimitUsd,
+              individualUsedUsd: snapshot.onDemand.individualUsedUsd ?? summary.onDemand.individualUsedUsd,
+              individualRemainingUsd: snapshot.onDemand.individualRemainingUsd ?? summary.onDemand.individualRemainingUsd,
+              percentUsed: snapshot.onDemand.percentUsed ?? summary.onDemand.percentUsed,
+              limitType: snapshot.onDemand.limitType ?? summary.onDemand.limitType
+            },
+            rawSafe: {
+              ...snapshot.rawSafe,
+              usageSummary: summary.rawSafe
+            }
+          };
+        }
+      }
+      const pct = snapshot.totalPercentUsed ?? snapshot.autoPercentUsed ?? snapshot.apiPercentUsed;
+      if (snapshot.limitUsd != null && pct != null && snapshot.includedUsedUsd == null) {
+        const used = Math.round(snapshot.limitUsd * pct / 100 * 100) / 100;
+        snapshot = {
+          ...snapshot,
+          usedUsd: snapshot.usedUsd ?? used,
+          includedUsedUsd: used,
+          remainingUsd: snapshot.remainingUsd ?? Math.max(0, Math.round((snapshot.limitUsd - used) * 100) / 100)
+        };
+      }
       return {
-        available: false,
-        reason: `GetCurrentPeriodUsage failed (HTTP ${usageRes.status})`,
-        snapshot: null
+        available: true,
+        reason: `Fetched via DashboardService (${auth.source})`,
+        snapshot
       };
     }
-    const usage = usageRes.body;
-    const planUsage = usage.planUsage || {};
-    const spendLimit = usage.spendLimitUsage || {};
-    const planInfo = planRes.ok && planRes.body && typeof planRes.body === "object" ? planRes.body.planInfo : void 0;
-    const includedUsed = centsToUsd(planUsage.includedSpend);
-    const limit = centsToUsd(planUsage.limit) ?? centsToUsd(planInfo?.includedAmountCents) ?? null;
-    const remaining = centsToUsd(planUsage.remaining) ?? (includedUsed != null && limit != null ? Math.max(0, Math.round((limit - includedUsed) * 100) / 100) : null);
-    const snapshot = {
-      billingCycleStart: msToIso(usage.billingCycleStart),
-      billingCycleEnd: msToIso(usage.billingCycleEnd),
-      planName: typeof planInfo?.planName === "string" ? planInfo.planName : null,
-      planPrice: typeof planInfo?.price === "string" ? planInfo.price : null,
-      includedAmountCents: typeof planInfo?.includedAmountCents === "number" ? planInfo.includedAmountCents : typeof planUsage.limit === "number" ? planUsage.limit : null,
-      usedUsd: centsToUsd(planUsage.totalSpend),
-      includedUsedUsd: includedUsed,
-      bonusUsedUsd: centsToUsd(planUsage.bonusSpend),
-      limitUsd: limit,
-      remainingUsd: remaining,
-      totalPercentUsed: typeof planUsage.totalPercentUsed === "number" ? planUsage.totalPercentUsed : null,
-      autoPercentUsed: typeof planUsage.autoPercentUsed === "number" ? planUsage.autoPercentUsed : null,
-      apiPercentUsed: typeof planUsage.apiPercentUsed === "number" ? planUsage.apiPercentUsed : null,
-      displayMessage: typeof usage.displayMessage === "string" ? usage.displayMessage : null,
-      autoDisplayMessage: typeof usage.autoModelSelectedDisplayMessage === "string" ? usage.autoModelSelectedDisplayMessage : null,
-      apiDisplayMessage: typeof usage.namedModelSelectedDisplayMessage === "string" ? usage.namedModelSelectedDisplayMessage : null,
-      onDemand: {
-        individualLimitUsd: centsToUsd(spendLimit.individualLimit),
-        individualUsedUsd: centsToUsd(spendLimit.individualUsed),
-        individualRemainingUsd: centsToUsd(spendLimit.individualRemaining),
-        limitType: typeof spendLimit.limitType === "string" ? spendLimit.limitType : null
-      },
-      rawSafe: {
-        billingCycleStart: usage.billingCycleStart,
-        billingCycleEnd: usage.billingCycleEnd,
-        planUsage: {
-          totalSpend: planUsage.totalSpend,
-          includedSpend: planUsage.includedSpend,
-          bonusSpend: planUsage.bonusSpend,
-          limit: planUsage.limit,
-          remaining: planUsage.remaining,
-          autoPercentUsed: planUsage.autoPercentUsed,
-          apiPercentUsed: planUsage.apiPercentUsed,
-          totalPercentUsed: planUsage.totalPercentUsed
-        },
-        spendLimitUsage: {
-          limitType: spendLimit.limitType,
-          individualLimit: spendLimit.individualLimit,
-          individualUsed: spendLimit.individualUsed,
-          individualRemaining: spendLimit.individualRemaining
-        },
-        displayMessage: usage.displayMessage,
-        planInfo: planInfo ? {
-          planName: planInfo.planName,
-          price: planInfo.price,
-          includedAmountCents: planInfo.includedAmountCents,
-          billingCycleEnd: planInfo.billingCycleEnd
-        } : null
+    if (summaryRes.ok && summaryRes.body && typeof summaryRes.body === "object") {
+      const snapshot = snapshotFromUsageSummary(
+        summaryRes.body
+      );
+      if (snapshot) {
+        return {
+          available: true,
+          reason: `Fetched via usage-summary fallback (${auth.source}); Connect HTTP ${usageRes.status}`,
+          snapshot
+        };
       }
-    };
+    }
     return {
-      available: true,
-      reason: "Fetched via DashboardService GetCurrentPeriodUsage + GetPlanInfo",
-      snapshot
+      available: false,
+      reason: `GetCurrentPeriodUsage failed (HTTP ${usageRes.status})`,
+      snapshot: null
     };
   } catch (e) {
     return {
@@ -3987,7 +4427,7 @@ async function discoverUsage() {
   const discoveries = [];
   const live = await fetchPlanUsageSnapshot();
   const usageDiscovery = {
-    source: "DashboardService/GetCurrentPeriodUsage + GetPlanInfo",
+    source: "DashboardService/GetCurrentPeriodUsage + GetPlanInfo + GetHardLimit",
     available: live.available,
     fields: live.available ? [
       "usedUsd",
@@ -4107,7 +4547,8 @@ async function discoverUsage() {
       {
         start: s.billingCycleStart,
         end: s.billingCycleEnd,
-        planName: s.planName
+        planName: s.planName,
+        includedUsagePeriod: s.includedUsagePeriod
       },
       source
     ),
@@ -4125,13 +4566,13 @@ async function discoverUsage() {
 }
 
 // src/collectors/scan.ts
-var AGENT_VERSION = "0.1.0";
+var AGENT_VERSION = "0.1.1";
 function getMachineInfo() {
-  const osLabel = (0, import_node_os3.platform)() === "win32" ? `Windows ${(0, import_node_os3.release)()}` : `${(0, import_node_os3.type)()} ${(0, import_node_os3.release)()}`;
+  const osLabel = (0, import_node_os4.platform)() === "win32" ? `Windows ${(0, import_node_os4.release)()}` : `${(0, import_node_os4.type)()} ${(0, import_node_os4.release)()}`;
   return {
     os: osLabel,
-    architecture: (0, import_node_os3.arch)(),
-    hostname: (0, import_node_os3.hostname)()
+    architecture: (0, import_node_os4.arch)(),
+    hostname: (0, import_node_os4.hostname)()
   };
 }
 async function runFullScan() {
@@ -4193,6 +4634,7 @@ function formatHumanScan(report) {
   const pct = u.usagePercentage.value;
   const cycle = u.billingCycle.value;
   const spend = u.spending.value;
+  const onDemand = spend?.onDemand || {};
   const lines = [
     "=====================================",
     "Cursor Usage Agent",
@@ -4244,7 +4686,11 @@ function formatHumanScan(report) {
     "",
     `Plan spend (period): ${formatMoney(spend?.planUsedUsd) ?? statusLine(u.spending.status)}`,
     `Plan price: ${spend?.planPrice ?? "UNKNOWN"}`,
-    `On-demand used: ${formatMoney(spend?.onDemand?.individualUsedUsd) ?? "UNKNOWN"}`,
+    `On-demand: ${onDemand.enabled === true ? "ON" : "OFF"}`,
+    `On-demand used: ${formatMoney(onDemand?.individualUsedUsd) ?? "UNKNOWN"}`,
+    `On-demand cap: ${formatMoney(onDemand?.individualLimitUsd) ?? "UNKNOWN"}`,
+    `On-demand remaining: ${formatMoney(onDemand?.individualRemainingUsd) ?? "UNKNOWN"}`,
+    `On-demand usage: ${typeof onDemand?.percentUsed === "number" ? `${onDemand.percentUsed.toFixed(1)}%` : "UNKNOWN"}`,
     "",
     "## History",
     "",
@@ -4268,22 +4714,22 @@ function statusLine(s) {
 }
 
 // src/collectors/sync.ts
-var import_node_fs4 = require("node:fs");
-var import_node_os4 = require("node:os");
-var import_node_path4 = require("node:path");
+var import_node_fs6 = require("node:fs");
+var import_node_os5 = require("node:os");
+var import_node_path6 = require("node:path");
 function configDir() {
-  return (0, import_node_path4.join)((0, import_node_os4.homedir)(), ".cursor-usage-agent");
+  return (0, import_node_path6.join)((0, import_node_os5.homedir)(), ".cursor-usage-agent");
 }
 function configPath() {
-  return (0, import_node_path4.join)(configDir(), "config.json");
+  return (0, import_node_path6.join)(configDir(), "config.json");
 }
 function loadHubConfig() {
   const fromEnvUrl = process.env.CURSOR_USAGE_SERVER;
   const fromEnvSecret = process.env.CURSOR_USAGE_ENROLLMENT_SECRET;
   let file = {};
-  if ((0, import_node_fs4.existsSync)(configPath())) {
+  if ((0, import_node_fs6.existsSync)(configPath())) {
     try {
-      file = JSON.parse((0, import_node_fs4.readFileSync)(configPath(), "utf8"));
+      file = JSON.parse((0, import_node_fs6.readFileSync)(configPath(), "utf8"));
     } catch {
       file = {};
     }
@@ -4301,8 +4747,8 @@ function loadHubConfig() {
   };
 }
 function saveHubConfig(cfg) {
-  (0, import_node_fs4.mkdirSync)(configDir(), { recursive: true });
-  (0, import_node_fs4.writeFileSync)(configPath(), JSON.stringify(cfg, null, 2), "utf8");
+  (0, import_node_fs6.mkdirSync)(configDir(), { recursive: true });
+  (0, import_node_fs6.writeFileSync)(configPath(), JSON.stringify(cfg, null, 2), "utf8");
 }
 function buildMinimizedPayload(report) {
   const current = report.usage.current || {};
@@ -4310,6 +4756,7 @@ function buildMinimizedPayload(report) {
   const percentage = report.usage.percentage || {};
   const billing = report.usage.billingCycle || {};
   const spending = report.usage.spending || {};
+  const onDemand = flattenOnDemand(spending);
   return {
     timestamp: report.timestamp,
     agentVersion: report.agentVersion,
@@ -4328,7 +4775,8 @@ function buildMinimizedPayload(report) {
       totalPercentUsed: percentage.totalPercentUsed ?? null,
       autoPercentUsed: percentage.autoPercentUsed ?? null,
       apiPercentUsed: percentage.apiPercentUsed ?? null,
-      displayMessage: current.displayMessage ?? null
+      displayMessage: current.displayMessage ?? null,
+      ...onDemand
     },
     billingCycle: {
       start: billing.start ?? null,
@@ -4336,8 +4784,29 @@ function buildMinimizedPayload(report) {
     },
     spending: {
       planPrice: spending.planPrice ?? null,
-      planUsedUsd: spending.planUsedUsd ?? null
+      planUsedUsd: spending.planUsedUsd ?? null,
+      ...onDemand
     }
+  };
+}
+function num(v) {
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+function flattenOnDemand(spending) {
+  const nested = spending.onDemand && typeof spending.onDemand === "object" ? spending.onDemand : {};
+  const used = num(nested.individualUsedUsd) ?? num(spending.onDemandUsedUsd);
+  const limit = num(nested.individualLimitUsd) ?? num(spending.onDemandLimitUsd);
+  const remaining = num(nested.individualRemainingUsd) ?? num(spending.onDemandRemainingUsd) ?? (used != null && limit != null ? Math.max(0, Math.round((limit - used) * 100) / 100) : null);
+  const percent = num(nested.percentUsed) ?? num(spending.onDemandPercentUsed) ?? (used != null && limit != null && limit > 0 ? Math.round(used / limit * 1e3) / 10 : null);
+  const limitType = typeof nested.limitType === "string" ? nested.limitType : typeof spending.onDemandLimitType === "string" ? spending.onDemandLimitType : null;
+  const enabled = typeof nested.enabled === "boolean" ? nested.enabled : typeof spending.onDemandEnabled === "boolean" ? spending.onDemandEnabled : limit != null && limit > 0 ? true : null;
+  return {
+    onDemandUsedUsd: used,
+    onDemandLimitUsd: limit,
+    onDemandRemainingUsd: remaining,
+    onDemandPercentUsed: percent,
+    onDemandLimitType: limitType,
+    onDemandEnabled: enabled
   };
 }
 async function postJson(url, body, headers) {
@@ -4479,7 +4948,7 @@ program2.command("report").description("Output a JSON report (secrets redacted)"
   const report = await runFullScan();
   const json = JSON.stringify(report, null, 2);
   if (opts.out) {
-    (0, import_node_fs5.writeFileSync)(opts.out, json, "utf8");
+    (0, import_node_fs7.writeFileSync)(opts.out, json, "utf8");
     console.log(`Wrote ${opts.out}`);
   } else {
     console.log(json);
@@ -4531,10 +5000,10 @@ program2.command("test-usage").description(
 });
 program2.command("snapshot").description("Save latest scan JSON under .cursor-agent/snapshots (offline queue stub)").action(async () => {
   const report = await runFullScan();
-  const dir = (0, import_node_path5.join)(process.cwd(), ".cursor-agent", "snapshots");
-  (0, import_node_fs5.mkdirSync)(dir, { recursive: true });
-  const file = (0, import_node_path5.join)(dir, `snapshot-${Date.now()}.json`);
-  (0, import_node_fs5.writeFileSync)(file, JSON.stringify(report, null, 2), "utf8");
+  const dir = (0, import_node_path7.join)(process.cwd(), ".cursor-agent", "snapshots");
+  (0, import_node_fs7.mkdirSync)(dir, { recursive: true });
+  const file = (0, import_node_path7.join)(dir, `snapshot-${Date.now()}.json`);
+  (0, import_node_fs7.writeFileSync)(file, JSON.stringify(report, null, 2), "utf8");
   console.log(`Saved ${file}`);
 });
 program2.command("enroll").description("Save company dashboard URL + enrollment secret for this PC").argument("[server]", "Company dashboard URL").argument("[secret]", "Shared enrollment secret").option("--server <url>", "Company dashboard URL").option("--secret <secret>", "Shared enrollment secret").allowExcessArguments(true).action(

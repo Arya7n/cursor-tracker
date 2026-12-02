@@ -6,7 +6,7 @@ import { discoverUsage } from '../cursor/cursor-usage.js';
 import type { AgentReport, MachineInfo } from '../cursor/types.js';
 import { redactSecrets } from '../security/redact.js';
 
-export const AGENT_VERSION = '0.1.0';
+export const AGENT_VERSION = '0.1.1';
 
 export function getMachineInfo(): MachineInfo {
   const osLabel =

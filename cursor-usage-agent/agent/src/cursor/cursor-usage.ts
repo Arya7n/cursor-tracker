@@ -170,6 +170,7 @@ export async function discoverUsage(): Promise<{
         start: s.billingCycleStart,
         end: s.billingCycleEnd,
         planName: s.planName,
+        includedUsagePeriod: s.includedUsagePeriod,
       },
       source,
     ),

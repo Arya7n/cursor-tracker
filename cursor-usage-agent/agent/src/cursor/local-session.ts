@@ -2,6 +2,7 @@ import { homedir } from 'node:os';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { decodeCursorAuthValue, isSealedCursorToken } from './safe-storage.js';
 
 /**
  * Read-only access to Cursor IDE local auth metadata.
@@ -69,6 +70,15 @@ function readItem(db: DatabaseSync, key: string): string | null {
   }
 }
 
+function readDecodedAuthItem(db: DatabaseSync, key: string): string | null {
+  const raw = readItem(db, key);
+  if (!raw) return null;
+  const decoded = decodeCursorAuthValue(raw, stateDbPath());
+  // Never return sealed ciphertext — callers would send it as Bearer and get 401.
+  if (!decoded || isSealedCursorToken(decoded)) return null;
+  return decoded;
+}
+
 export function readLocalIdentity(): LocalCursorIdentity {
   const db = openDb();
   if (!db) {
@@ -80,12 +90,14 @@ export function readLocalIdentity(): LocalCursorIdentity {
     };
   }
   try {
-    const token = readItem(db, 'cursorAuth/accessToken');
+    const rawToken = readItem(db, 'cursorAuth/accessToken');
+    const token = readDecodedAuthItem(db, 'cursorAuth/accessToken');
     return {
       email: readItem(db, 'cursorAuth/cachedEmail'),
       membershipType: readItem(db, 'cursorAuth/stripeMembershipType'),
       subscriptionStatus: readItem(db, 'cursorAuth/stripeSubscriptionStatus'),
-      hasAccessToken: Boolean(token),
+      // Signed-in IDE even when we cannot decrypt yet (sealed storage).
+      hasAccessToken: Boolean(token || rawToken),
     };
   } finally {
     db.close();
@@ -100,7 +112,18 @@ export function readAccessTokenEphemeral(): string | null {
   const db = openDb();
   if (!db) return null;
   try {
-    return readItem(db, 'cursorAuth/accessToken');
+    return readDecodedAuthItem(db, 'cursorAuth/accessToken');
+  } finally {
+    db.close();
+  }
+}
+
+/** Decrypted refresh token for in-memory OAuth refresh only. */
+export function readRefreshTokenEphemeral(): string | null {
+  const db = openDb();
+  if (!db) return null;
+  try {
+    return readDecodedAuthItem(db, 'cursorAuth/refreshToken');
   } finally {
     db.close();
   }
