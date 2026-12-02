@@ -153,7 +153,7 @@ program
       });
       let report;
       try {
-        report = await runFullScan();
+        report = await runFullScan({ forHubSync: true });
       } catch (e) {
         console.error(
           'Scan warning (still enrolling this PC):',

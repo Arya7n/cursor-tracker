@@ -124,8 +124,20 @@ function windowsUnprotectBuffer(blob: Buffer): Buffer {
   ].join(';');
   const r = spawnSync(
     'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-Command', script],
-    { encoding: 'utf8', windowsHide: true },
+    [
+      '-NoLogo',
+      '-NoProfile',
+      '-NonInteractive',
+      '-WindowStyle',
+      'Hidden',
+      '-Command',
+      script,
+    ],
+    {
+      encoding: 'utf8',
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
   );
   if (r.status !== 0) return Buffer.alloc(0);
   const out = (r.stdout || '').replace(/\r?\n/g, '').trim();

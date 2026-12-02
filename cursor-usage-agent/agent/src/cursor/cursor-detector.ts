@@ -13,16 +13,23 @@ const WINDOWS_CANDIDATES = [
   join(process.env.PROGRAMFILES || '', 'Cursor', 'Cursor.exe'),
 ];
 
+export type DetectCursorOptions = {
+  /** Skip Cursor Agent CLI probes (avoids flashing PowerShell/Terminal). */
+  skipCli?: boolean;
+};
+
 /**
  * Detect Cursor IDE installation on the local machine.
  * Read-only: does not modify Cursor files or configuration.
  */
-export async function detectCursorInstall(): Promise<CursorInstallInfo> {
+export async function detectCursorInstall(
+  options: DetectCursorOptions = {},
+): Promise<CursorInstallInfo> {
   if (process.platform === 'win32') {
-    return detectWindows();
+    return detectWindows(options);
   }
   if (process.platform === 'darwin') {
-    return detectMac();
+    return detectMac(options);
   }
   return {
     installed: false,
@@ -36,7 +43,9 @@ export async function detectCursorInstall(): Promise<CursorInstallInfo> {
   };
 }
 
-async function detectWindows(): Promise<CursorInstallInfo> {
+async function detectWindows(
+  options: DetectCursorOptions = {},
+): Promise<CursorInstallInfo> {
   let executablePath: string | null = null;
   for (const candidate of WINDOWS_CANDIDATES) {
     if (candidate && existsSync(candidate)) {
@@ -66,7 +75,9 @@ async function detectWindows(): Promise<CursorInstallInfo> {
   }
 
   const { processRunning, processCount } = await detectCursorProcess();
-  const cli = await detectAgentCli();
+  const cli = options.skipCli
+    ? { available: false, path: null, version: null }
+    : await detectAgentCli();
 
   return {
     installed: Boolean(executablePath),
@@ -80,7 +91,9 @@ async function detectWindows(): Promise<CursorInstallInfo> {
   };
 }
 
-async function detectMac(): Promise<CursorInstallInfo> {
+async function detectMac(
+  options: DetectCursorOptions = {},
+): Promise<CursorInstallInfo> {
   const candidates = [
     '/Applications/Cursor.app',
     join(homedir(), 'Applications', 'Cursor.app'),
@@ -99,7 +112,9 @@ async function detectMac(): Promise<CursorInstallInfo> {
     }
   }
   const { processRunning, processCount } = await detectCursorProcess();
-  const cli = await detectAgentCli();
+  const cli = options.skipCli
+    ? { available: false, path: null, version: null }
+    : await detectAgentCli();
   return {
     installed: Boolean(executablePath),
     version,
@@ -188,7 +203,18 @@ export async function runAgentCli(
   if (scriptPath.endsWith('.ps1')) {
     const { stdout, stderr } = await execFileAsync(
       'powershell.exe',
-      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, ...args],
+      [
+        '-NoLogo',
+        '-NoProfile',
+        '-NonInteractive',
+        '-WindowStyle',
+        'Hidden',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        scriptPath,
+        ...args,
+      ],
       {
         windowsHide: true,
         timeout: opts?.timeoutMs ?? 45_000,

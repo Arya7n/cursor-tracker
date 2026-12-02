@@ -6,7 +6,7 @@ import { discoverUsage } from '../cursor/cursor-usage.js';
 import type { AgentReport, MachineInfo } from '../cursor/types.js';
 import { redactSecrets } from '../security/redact.js';
 
-export const AGENT_VERSION = '0.1.1';
+export const AGENT_VERSION = '0.1.2';
 
 export function getMachineInfo(): MachineInfo {
   const osLabel =
@@ -20,12 +20,38 @@ export function getMachineInfo(): MachineInfo {
   };
 }
 
-export async function runFullScan(): Promise<AgentReport> {
+export type ScanOptions = {
+  /**
+   * Hub tick/sync path: IDE + DashboardService only.
+   * Skips Cursor Agent CLI probes so PowerShell/Terminal windows never flash.
+   */
+  forHubSync?: boolean;
+};
+
+export async function runFullScan(options: ScanOptions = {}): Promise<AgentReport> {
+  const forHubSync = Boolean(options.forHubSync);
   const machine = getMachineInfo();
-  const cursor = await detectCursorInstall();
+  const cursor = await detectCursorInstall({ skipCli: forHubSync });
   const { account, discovery: accountDiscovery } = await detectAccount();
-  const { models, discovery: modelsDiscovery } = await detectModels();
-  const { usage, discoveries: usageDiscoveries } = await discoverUsage();
+  const { models, discovery: modelsDiscovery } = forHubSync
+    ? {
+        models: {
+          status: 'NOT AVAILABLE' as const,
+          models: [],
+          source: null,
+          reason: 'Skipped during hub sync (no CLI window)',
+        },
+        discovery: {
+          source: 'agent models',
+          available: false,
+          fields: [] as string[],
+          reason: 'Skipped during hub sync',
+        },
+      }
+    : await detectModels();
+  const { usage, discoveries: usageDiscoveries } = await discoverUsage({
+    skipCli: forHubSync,
+  });
 
   const usageAvailable = [
     usage.currentUsage,

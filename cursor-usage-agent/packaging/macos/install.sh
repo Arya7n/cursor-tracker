@@ -40,8 +40,12 @@ export CURSOR_USAGE_ENROLLMENT_SECRET="$SECRET"
 npm run enroll
 npm run sync || echo "First sync failed. Stay signed in to Cursor, then: cd \"$INSTALL_DIR\" && npm run sync"
 
-mkdir -p "$HOME/Library/LaunchAgents"
+NODE_BIN="$(command -v node)"
+LOG_DIR="$INSTALL_DIR/logs"
+mkdir -p "$LOG_DIR" "$HOME/Library/LaunchAgents"
 PLIST="$HOME/Library/LaunchAgents/com.cursorusage.agent.plist"
+
+# Run node directly (no bash -lc / npm) so LaunchAgent stays headless — no Terminal.app.
 cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -49,16 +53,32 @@ cat > "$PLIST" <<EOF
 <dict>
   <key>Label</key>
   <string>com.cursorusage.agent</string>
+  <key>WorkingDirectory</key>
+  <string>$INSTALL_DIR</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/bin/bash</string>
-    <string>-lc</string>
-    <string>cd "$INSTALL_DIR" && npm run tick</string>
+    <string>$NODE_BIN</string>
+    <string>--experimental-sqlite</string>
+    <string>--import</string>
+    <string>tsx</string>
+    <string>src/main.ts</string>
+    <string>tick</string>
   </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
+  </dict>
   <key>StartInterval</key>
   <integer>1200</integer>
   <key>RunAtLoad</key>
   <true/>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>$LOG_DIR/tick.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>$LOG_DIR/tick.err.log</string>
 </dict>
 </plist>
 EOF
@@ -66,6 +86,6 @@ EOF
 launchctl bootout "gui/$(id -u)/com.cursorusage.agent" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null || launchctl load "$PLIST"
 
-echo "Installed. Syncs in the background about every 20 minutes. Dashboard: $SERVER"
+echo "Installed. Syncs hidden in the background about every 20 minutes. Dashboard: $SERVER"
 echo "Manual sync: cd \"$INSTALL_DIR\" && npm run sync"
 echo "Uninstall: bash \"$HERE/uninstall.sh\""

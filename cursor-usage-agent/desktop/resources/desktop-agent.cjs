@@ -3410,12 +3410,12 @@ var WINDOWS_CANDIDATES = [
   (0, import_node_path2.join)(process.env.LOCALAPPDATA || "", "Programs", "Cursor", "Cursor.exe"),
   (0, import_node_path2.join)(process.env.PROGRAMFILES || "", "Cursor", "Cursor.exe")
 ];
-async function detectCursorInstall() {
+async function detectCursorInstall(options = {}) {
   if (process.platform === "win32") {
-    return detectWindows();
+    return detectWindows(options);
   }
   if (process.platform === "darwin") {
-    return detectMac();
+    return detectMac(options);
   }
   return {
     installed: false,
@@ -3428,7 +3428,7 @@ async function detectCursorInstall() {
     cliAgentVersion: null
   };
 }
-async function detectWindows() {
+async function detectWindows(options = {}) {
   let executablePath = null;
   for (const candidate of WINDOWS_CANDIDATES) {
     if (candidate && (0, import_node_fs2.existsSync)(candidate)) {
@@ -3454,7 +3454,7 @@ async function detectWindows() {
     }
   }
   const { processRunning, processCount } = await detectCursorProcess();
-  const cli = await detectAgentCli();
+  const cli = options.skipCli ? { available: false, path: null, version: null } : await detectAgentCli();
   return {
     installed: Boolean(executablePath),
     version,
@@ -3466,7 +3466,7 @@ async function detectWindows() {
     cliAgentVersion: cli.version
   };
 }
-async function detectMac() {
+async function detectMac(options = {}) {
   const candidates = [
     "/Applications/Cursor.app",
     (0, import_node_path2.join)((0, import_node_os.homedir)(), "Applications", "Cursor.app")
@@ -3485,7 +3485,7 @@ async function detectMac() {
     }
   }
   const { processRunning, processCount } = await detectCursorProcess();
-  const cli = await detectAgentCli();
+  const cli = options.skipCli ? { available: false, path: null, version: null } : await detectAgentCli();
   return {
     installed: Boolean(executablePath),
     version,
@@ -3548,7 +3548,18 @@ async function runAgentCli(scriptPath, args, opts) {
   if (scriptPath.endsWith(".ps1")) {
     const { stdout: stdout2, stderr: stderr2 } = await execFileAsync(
       "powershell.exe",
-      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath, ...args],
+      [
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-WindowStyle",
+        "Hidden",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        scriptPath,
+        ...args
+      ],
       {
         windowsHide: true,
         timeout: opts?.timeoutMs ?? 45e3,
@@ -3678,8 +3689,20 @@ function windowsUnprotectBuffer(blob) {
   ].join(";");
   const r = (0, import_node_child_process3.spawnSync)(
     "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-Command", script],
-    { encoding: "utf8", windowsHide: true }
+    [
+      "-NoLogo",
+      "-NoProfile",
+      "-NonInteractive",
+      "-WindowStyle",
+      "Hidden",
+      "-Command",
+      script
+    ],
+    {
+      encoding: "utf8",
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"]
+    }
   );
   if (r.status !== 0) return Buffer.alloc(0);
   const out = (r.stdout || "").replace(/\r?\n/g, "").trim();
@@ -4423,7 +4446,7 @@ var unknown = (reason, source = null) => ({
   source,
   reason
 });
-async function discoverUsage() {
+async function discoverUsage(options) {
   const discoveries = [];
   const live = await fetchPlanUsageSnapshot();
   const usageDiscovery = {
@@ -4451,23 +4474,25 @@ async function discoverUsage() {
     fields: [],
     reason: "No top-level `agent usage` command; interactive `/usage` uses the same dashboard meters we call directly."
   });
-  const cli = await detectAgentCli();
-  if (cli.available && cli.path) {
-    try {
-      await runAgentCli(cli.path, ["about", "--format", "json"]);
-      discoveries.push({
-        source: "agent about --format json",
-        available: true,
-        fields: ["cliVersion"],
-        reason: "CLI reachable (account/plan preferred from IDE session + GetPlanInfo)"
-      });
-    } catch (e) {
-      discoveries.push({
-        source: "agent about --format json",
-        available: false,
-        fields: [],
-        reason: e instanceof Error ? e.message : "about failed"
-      });
+  if (!options?.skipCli) {
+    const cli = await detectAgentCli();
+    if (cli.available && cli.path) {
+      try {
+        await runAgentCli(cli.path, ["about", "--format", "json"]);
+        discoveries.push({
+          source: "agent about --format json",
+          available: true,
+          fields: ["cliVersion"],
+          reason: "CLI reachable (account/plan preferred from IDE session + GetPlanInfo)"
+        });
+      } catch (e) {
+        discoveries.push({
+          source: "agent about --format json",
+          available: false,
+          fields: [],
+          reason: e instanceof Error ? e.message : "about failed"
+        });
+      }
     }
   }
   if (!live.available || !live.snapshot) {
@@ -4566,7 +4591,7 @@ async function discoverUsage() {
 }
 
 // src/collectors/scan.ts
-var AGENT_VERSION = "0.1.1";
+var AGENT_VERSION = "0.1.2";
 function getMachineInfo() {
   const osLabel = (0, import_node_os4.platform)() === "win32" ? `Windows ${(0, import_node_os4.release)()}` : `${(0, import_node_os4.type)()} ${(0, import_node_os4.release)()}`;
   return {
@@ -4575,12 +4600,28 @@ function getMachineInfo() {
     hostname: (0, import_node_os4.hostname)()
   };
 }
-async function runFullScan() {
+async function runFullScan(options = {}) {
+  const forHubSync = Boolean(options.forHubSync);
   const machine = getMachineInfo();
-  const cursor = await detectCursorInstall();
+  const cursor = await detectCursorInstall({ skipCli: forHubSync });
   const { account, discovery: accountDiscovery } = await detectAccount();
-  const { models, discovery: modelsDiscovery } = await detectModels();
-  const { usage, discoveries: usageDiscoveries } = await discoverUsage();
+  const { models, discovery: modelsDiscovery } = forHubSync ? {
+    models: {
+      status: "NOT AVAILABLE",
+      models: [],
+      source: null,
+      reason: "Skipped during hub sync (no CLI window)"
+    },
+    discovery: {
+      source: "agent models",
+      available: false,
+      fields: [],
+      reason: "Skipped during hub sync"
+    }
+  } : await detectModels();
+  const { usage, discoveries: usageDiscoveries } = await discoverUsage({
+    skipCli: forHubSync
+  });
   const usageAvailable = [
     usage.currentUsage,
     usage.remainingUsage,
@@ -4896,7 +4937,7 @@ async function enrollWithHub(serverUrl, enrollmentSecret, report) {
   return cfg;
 }
 async function syncToHub() {
-  const report = await runFullScan();
+  const report = await runFullScan({ forHubSync: true });
   let cfg = loadHubConfig();
   if (!cfg) {
     throw new Error(
@@ -5021,7 +5062,7 @@ program2.command("enroll").description("Save company dashboard URL + enrollment 
     });
     let report;
     try {
-      report = await runFullScan();
+      report = await runFullScan({ forHubSync: true });
     } catch (e) {
       console.error(
         "Scan warning (still enrolling this PC):",

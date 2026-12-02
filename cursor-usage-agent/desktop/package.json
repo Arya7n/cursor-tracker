@@ -1,6 +1,6 @@
 {
   "name": "cursor-usage-desktop",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "private": true,
   "description": "Cursor Usage desktop agent — syncs local Cursor meters to the company hub",
   "main": "main.js",

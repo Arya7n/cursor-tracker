@@ -253,7 +253,8 @@ export async function syncToHub(): Promise<{
   deviceId?: string;
   snapshotOk: boolean;
 }> {
-  const report = await runFullScan();
+  // Lean scan: no Cursor Agent CLI / PowerShell windows on heartbeat sync.
+  const report = await runFullScan({ forHubSync: true });
   let cfg = loadHubConfig();
   if (!cfg) {
     throw new Error(

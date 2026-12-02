@@ -34,7 +34,9 @@ const unknown = (reason: string, source: string | null = null): UsageMetric => (
 /**
  * Usage discovery — prefers live DashboardService meters for the signed-in IDE user.
  */
-export async function discoverUsage(): Promise<{
+export async function discoverUsage(options?: {
+  skipCli?: boolean;
+}): Promise<{
   usage: UsageInfo;
   discoveries: DiscoverySourceResult[];
 }> {
@@ -70,23 +72,25 @@ export async function discoverUsage(): Promise<{
     reason: 'No top-level `agent usage` command; interactive `/usage` uses the same dashboard meters we call directly.',
   });
 
-  const cli = await detectAgentCli();
-  if (cli.available && cli.path) {
-    try {
-      await runAgentCli(cli.path, ['about', '--format', 'json']);
-      discoveries.push({
-        source: 'agent about --format json',
-        available: true,
-        fields: ['cliVersion'],
-        reason: 'CLI reachable (account/plan preferred from IDE session + GetPlanInfo)',
-      });
-    } catch (e) {
-      discoveries.push({
-        source: 'agent about --format json',
-        available: false,
-        fields: [],
-        reason: e instanceof Error ? e.message : 'about failed',
-      });
+  if (!options?.skipCli) {
+    const cli = await detectAgentCli();
+    if (cli.available && cli.path) {
+      try {
+        await runAgentCli(cli.path, ['about', '--format', 'json']);
+        discoveries.push({
+          source: 'agent about --format json',
+          available: true,
+          fields: ['cliVersion'],
+          reason: 'CLI reachable (account/plan preferred from IDE session + GetPlanInfo)',
+        });
+      } catch (e) {
+        discoveries.push({
+          source: 'agent about --format json',
+          available: false,
+          fields: [],
+          reason: e instanceof Error ? e.message : 'about failed',
+        });
+      }
     }
   }
 
