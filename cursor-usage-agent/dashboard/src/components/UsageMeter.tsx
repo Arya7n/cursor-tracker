@@ -39,7 +39,7 @@ export function UsageBar({
       <span className={`font-mono text-sm font-semibold tabular-nums ${label}`}>
         {formatPct(percent)}
       </span>
-      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-teal-900/8">
+      <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-teal-900/10 ring-1 ring-inset ring-teal-900/5">
         <div
           className={`meter-fill h-full rounded-full ${fill}`}
           style={{ width: `${width}%` }}
@@ -141,16 +141,20 @@ export function OnDemandStatus({
 }) {
   if (!on) {
     return (
-      <span className={`text-sm font-medium text-zinc-400 ${className}`}>
+      <span
+        className={`inline-flex rounded-full border border-zinc-200/90 bg-zinc-50 px-2.5 py-0.5 text-xs font-semibold text-zinc-400 ${className}`}
+      >
         Off
       </span>
     );
   }
   return (
     <div className={`min-w-0 ${className}`}>
-      <p className="text-sm font-semibold text-teal-900">On</p>
+      <span className="inline-flex rounded-full border border-teal-700/20 bg-teal-50 px-2.5 py-0.5 text-xs font-semibold text-teal-900">
+        On
+      </span>
       {percent != null ? (
-        <p className="mt-0.5 font-mono text-xs tabular-nums text-zinc-500">
+        <p className="mt-1 font-mono text-xs tabular-nums text-zinc-500">
           {formatPct(percent)} of cap
         </p>
       ) : null}
