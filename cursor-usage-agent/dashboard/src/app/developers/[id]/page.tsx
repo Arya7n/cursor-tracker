@@ -97,7 +97,10 @@ export default function DeveloperDetailPage() {
   return (
     <main className="mx-auto w-full max-w-4xl px-3 py-6 sm:px-6 sm:py-8">
       <div className="flex items-center justify-between gap-3">
-        <Link href="/" className="text-sm font-medium text-teal-800 hover:underline">
+        <Link
+          href="/"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-teal-900/10 bg-white/80 px-3 py-1.5 text-sm font-medium text-teal-900 hover:border-teal-700/25 hover:bg-white"
+        >
           ← Team
         </Link>
         {data ? (
@@ -105,7 +108,7 @@ export default function DeveloperDetailPage() {
             type="button"
             onClick={() => void removeFromHub()}
             disabled={removing}
-            className="text-sm font-medium text-zinc-500 hover:text-rose-700 disabled:opacity-50"
+            className="rounded-xl px-3 py-1.5 text-sm font-medium text-zinc-500 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
           >
             {removing ? 'Removing…' : 'Remove from hub'}
           </button>
@@ -139,7 +142,7 @@ export default function DeveloperDetailPage() {
               Waiting for this machine to sync.
             </p>
           ) : (
-            <section className="mt-8 rounded-2xl border border-zinc-200/80 bg-white/90 p-4 shadow-sm sm:p-6">
+            <section className="panel mt-8 rounded-2xl p-4 sm:p-6">
               <UsageRing
                 percent={percent}
                 caption="Matches the included usage % in Cursor"
@@ -164,14 +167,14 @@ export default function DeveloperDetailPage() {
 
           {(autoPercent != null || apiPercent != null) && (
             <section className="mt-4 grid gap-3 sm:grid-cols-2">
-              <div className="rounded-2xl border border-zinc-200/80 bg-white/90 p-4 shadow-sm">
-                <p className="mb-2 text-xs font-medium uppercase tracking-wide text-zinc-500">
+              <div className="panel rounded-2xl p-4">
+                <p className="mb-2 font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-zinc-400">
                   Auto / included
                 </p>
                 <UsageBar percent={autoPercent} />
               </div>
-              <div className="rounded-2xl border border-zinc-200/80 bg-white/90 p-4 shadow-sm">
-                <p className="mb-2 text-xs font-medium uppercase tracking-wide text-zinc-500">
+              <div className="panel rounded-2xl p-4">
+                <p className="mb-2 font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-zinc-400">
                   API usage
                 </p>
                 <UsageBar percent={apiPercent} />
@@ -180,7 +183,7 @@ export default function DeveloperDetailPage() {
           )}
 
           {latest?.usage ? (
-            <section className="mt-4 rounded-2xl border border-zinc-200/80 bg-white/90 p-4 shadow-sm sm:p-5">
+            <section className="panel mt-4 rounded-2xl p-4 sm:p-5">
               <h2 className="text-sm font-semibold text-zinc-900">On-demand</h2>
               <dl className="mt-4 grid gap-3 sm:grid-cols-2">
                 <Fact
@@ -219,25 +222,49 @@ export default function DeveloperDetailPage() {
             </section>
           ) : null}
 
-          <section className="mt-4 rounded-2xl border border-zinc-200/80 bg-white/90 p-5 shadow-sm">
+          <section className="panel mt-4 rounded-2xl p-5">
             <h2 className="text-sm font-semibold text-zinc-900">Devices</h2>
             <ul className="mt-3 space-y-2">
-              {devices.map((d) => (
-                <li
-                  key={d.id}
-                  className="flex min-w-0 flex-col gap-1 rounded-xl border border-zinc-100 px-3 py-3 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="min-w-0">
-                    <p className="break-words font-medium text-zinc-900">{d.deviceName}</p>
-                    <p className="break-words text-xs text-zinc-500">
-                      {d.operatingSystem} · {d.architecture}
-                      {d.cursorVersion ? ` · Cursor ${d.cursorVersion}` : ''}
-                      {` · agent ${d.agentVersion}`}
-                    </p>
-                  </div>
-                  <p className="text-xs text-zinc-500">{relativeTime(d.lastSeenAt)}</p>
-                </li>
-              ))}
+              {devices.map((d) => {
+                const stale =
+                  !d.lastSeenAt ||
+                  Date.now() - Date.parse(d.lastSeenAt) > 24 * 60 * 60 * 1000;
+                return (
+                  <li
+                    key={d.id}
+                    className="flex min-w-0 flex-col gap-2 rounded-xl border border-teal-900/8 bg-white/70 px-3 py-3 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0">
+                      <p className="break-words font-medium text-zinc-900">
+                        {d.deviceName}
+                      </p>
+                      <p className="break-words text-xs text-zinc-500">
+                        {d.operatingSystem} · {d.architecture}
+                        {d.cursorVersion ? ` · Cursor ${d.cursorVersion}` : ''}
+                        {` · agent ${d.agentVersion}`}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] ${
+                          stale
+                            ? 'bg-amber-50 text-amber-800 ring-1 ring-amber-200/80'
+                            : 'bg-teal-50 text-teal-800 ring-1 ring-teal-200/80'
+                        }`}
+                      >
+                        {stale ? 'Stale' : 'Live'}
+                      </span>
+                      <p
+                        className={`text-xs ${
+                          stale ? 'font-medium text-amber-800' : 'text-zinc-500'
+                        }`}
+                      >
+                        {relativeTime(d.lastSeenAt)}
+                      </p>
+                    </div>
+                  </li>
+                );
+              })}
               {!devices.length ? (
                 <li className="text-sm text-zinc-500">No devices enrolled.</li>
               ) : null}
@@ -259,8 +286,10 @@ function Fact({
   hint?: string;
 }) {
   return (
-    <div className="rounded-xl bg-zinc-50 px-3 py-3">
-      <dt className="text-[11px] uppercase tracking-wide text-zinc-400">{label}</dt>
+    <div className="rounded-xl border border-teal-900/8 bg-teal-50/40 px-3 py-3">
+      <dt className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-zinc-400">
+        {label}
+      </dt>
       <dd className="mt-1 break-words text-sm font-medium text-zinc-900">{value}</dd>
       {hint ? <p className="mt-0.5 text-xs text-zinc-500">{hint}</p> : null}
     </div>
