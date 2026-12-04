@@ -16,6 +16,7 @@ function LoginForm() {
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -98,14 +99,23 @@ function LoginForm() {
             </label>
             <label className="block text-xs font-semibold uppercase tracking-[0.14em] text-zinc-500">
               Password
-              <input
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="mt-2 w-full rounded-xl border border-teal-900/10 bg-white/90 px-3 py-2.5 font-sans text-sm font-medium text-zinc-900 outline-none ring-teal-700/25 focus:ring-2"
-                required
-              />
+              <span className="relative mt-2 block">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full rounded-xl border border-teal-900/10 bg-white/90 px-3 py-2.5 pr-16 font-sans text-sm font-medium text-zinc-900 outline-none ring-teal-700/25 focus:ring-2"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  className="absolute inset-y-0 right-2 my-auto rounded-lg px-2 text-xs font-semibold text-teal-800 hover:bg-teal-50"
+                >
+                  {showPassword ? 'Hide' : 'Show'}
+                </button>
+              </span>
             </label>
 
             {error ? (
