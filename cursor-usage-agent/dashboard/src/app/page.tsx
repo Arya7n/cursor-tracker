@@ -211,9 +211,19 @@ export default function AdminDashboard() {
               type="button"
               onClick={() => void syncNow()}
               disabled={syncing}
-              className="rounded-xl bg-teal-800 px-3 py-2.5 text-sm font-semibold text-white shadow-[0_10px_24px_rgba(15,118,110,0.25)] hover:bg-teal-700 disabled:opacity-50 sm:px-4"
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-teal-800 px-3 py-2.5 text-sm font-semibold text-white shadow-[0_10px_24px_rgba(15,118,110,0.25)] hover:bg-teal-700 disabled:opacity-50 sm:px-4"
             >
-              {syncing ? 'Syncing…' : 'Sync now'}
+              {syncing ? (
+                <>
+                  <span
+                    aria-hidden
+                    className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/30 border-t-white"
+                  />
+                  Syncing…
+                </>
+              ) : (
+                'Sync now'
+              )}
             </button>
             <button
               type="button"
@@ -536,6 +546,13 @@ function cycleLeftLabel(end: string | null) {
   return `${left} day${left === 1 ? '' : 's'} left`;
 }
 
+function isStaleSync(lastSeenAt: string | null) {
+  if (!lastSeenAt) return true;
+  const t = Date.parse(lastSeenAt);
+  if (!Number.isFinite(t)) return true;
+  return Date.now() - t > 24 * 60 * 60 * 1000;
+}
+
 function DeveloperCard({
   developer: d,
   onOpen,
@@ -574,7 +591,13 @@ function DeveloperCard({
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-zinc-500">
           <span>{cycleLabel(d.billingCycleStart, d.billingCycleEnd)}</span>
           <span>{cycleLeftLabel(d.billingCycleEnd)}</span>
-          <span className="w-full sm:w-auto">Last sync {relativeTime(d.lastSeenAt)}</span>
+          <span
+            className={`w-full sm:w-auto ${
+              isStaleSync(d.lastSeenAt) ? 'font-medium text-amber-800' : ''
+            }`}
+          >
+            Last sync {relativeTime(d.lastSeenAt)}
+          </span>
         </div>
       </button>
       <button
@@ -645,7 +668,11 @@ function DeveloperTableRow({
           percent={d.onDemandPercent}
         />
       </td>
-      <td className="whitespace-nowrap px-5 py-3.5 text-zinc-600">
+      <td
+        className={`whitespace-nowrap px-5 py-3.5 ${
+          isStaleSync(d.lastSeenAt) ? 'font-medium text-amber-800' : 'text-zinc-600'
+        }`}
+      >
         {relativeTime(d.lastSeenAt)}
       </td>
       <td
@@ -679,7 +706,7 @@ function StatCard({
 }) {
   return (
     <div
-      className={`panel anim-rise ${delay} relative min-w-0 overflow-hidden rounded-2xl px-4 py-4`}
+      className={`panel anim-rise ${delay} relative min-w-0 overflow-hidden rounded-2xl px-4 py-4 transition hover:-translate-y-0.5 hover:shadow-[0_16px_36px_rgba(12,26,23,0.08)]`}
     >
       <span
         aria-hidden
@@ -699,14 +726,24 @@ function StatCard({
 function EmptyState() {
   return (
     <div className="px-5 py-12 text-center">
-      <p className="text-sm font-semibold text-zinc-800">Waiting for the first sync</p>
-      <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-zinc-500">
-        Click <strong>Sync now</strong>, or send teammates to the{' '}
-        <a href="/install" className="font-semibold text-teal-800 underline-offset-2 hover:underline">
-          install page
-        </a>
-        . Rows appear after the agent reports once.
-      </p>
+      <div className="mx-auto max-w-md rounded-2xl border border-dashed border-teal-900/15 bg-teal-50/40 px-5 py-8">
+        <p className="status-live justify-center font-mono text-[11px] uppercase tracking-[0.18em] text-teal-800">
+          awaiting agents
+        </p>
+        <p className="mt-3 text-sm font-semibold text-zinc-800">
+          Waiting for the first sync
+        </p>
+        <p className="mt-2 text-sm leading-6 text-zinc-500">
+          Click <strong>Sync now</strong>, or send teammates to the{' '}
+          <a
+            href="/install"
+            className="font-semibold text-teal-800 underline-offset-2 hover:underline"
+          >
+            install page
+          </a>
+          . Rows appear after the agent reports once.
+        </p>
+      </div>
     </div>
   );
 }
