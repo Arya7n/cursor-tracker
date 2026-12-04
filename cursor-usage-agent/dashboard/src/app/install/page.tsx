@@ -355,7 +355,7 @@ function DownloadPanel({
           </div>
           <a
             href={href}
-            className="inline-flex items-center justify-center rounded-xl bg-teal-800 px-4 py-2.5 text-sm font-semibold text-white shadow-[0_10px_24px_rgba(15,118,110,0.25)] hover:bg-teal-700"
+            className="inline-flex w-full items-center justify-center rounded-xl bg-teal-800 px-5 py-3 text-sm font-semibold text-white shadow-[0_10px_24px_rgba(15,118,110,0.25)] hover:bg-teal-700 sm:w-auto sm:min-w-[12rem]"
           >
             {label}
           </a>
@@ -387,11 +387,13 @@ function Step({
 }) {
   return (
     <li className={`panel anim-rise ${delay} rounded-2xl p-4`}>
-      <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-teal-800">
-        Step {n}
-      </p>
-      <p className="mt-1 text-sm font-semibold text-zinc-900">{title}</p>
-      <p className="mt-1 text-xs leading-5 text-zinc-500">{body}</p>
+      <div className="flex items-center gap-2.5">
+        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-teal-800 font-mono text-[10px] font-bold text-white">
+          {n}
+        </span>
+        <p className="text-sm font-semibold text-zinc-900">{title}</p>
+      </div>
+      <p className="mt-2 text-xs leading-5 text-zinc-500">{body}</p>
     </li>
   );
 }
@@ -415,7 +417,11 @@ function CommandBlock({
         </div>
         <button
           type="button"
-          className="w-full shrink-0 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 sm:w-auto"
+          className={`w-full shrink-0 rounded-xl px-3 py-2 text-xs font-semibold sm:w-auto ${
+            copied
+              ? 'border border-teal-700/30 bg-teal-50 text-teal-900'
+              : 'border border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50'
+          }`}
           onClick={async () => {
             await navigator.clipboard.writeText(command);
             setCopied(true);
